@@ -41,6 +41,22 @@ private func wrapResult(_ result: Any?) -> [Any?] {
   return [result]
 }
 
+/// Fix(kitar): 类型字节 128 在 registrar 释放后解成 nil。
+/// host handler 如果继续 `as!`，Corrupted standard message 会变成强转 fatal。
+/// 解析失败回 `instance-gone`，Dart 收到错误，进程不退出（Crashlytics 5d076739）。
+private func instanceOrGone<T>(_ value: Any?, as type: T.Type, reply: FlutterReply) -> T? {
+  if let instance = value as? T {
+    return instance
+  }
+  reply(
+    wrapError(
+      PigeonError(
+        code: "instance-gone",
+        message: "\(type) instance is gone",
+        details: nil)))
+  return nil
+}
+
 private func wrapError(_ error: Any) -> [Any?] {
   if let pigeonError = error as? PigeonError {
     return [
@@ -1467,6 +1483,13 @@ enum DartSecTrustResultType: Int {
 private class WebKitLibraryPigeonCodecReader: FlutterStandardReader {
   override func readValue(ofType type: UInt8) -> Any? {
     switch type {
+    case 128:
+      // Fix(kitar): registrar 已释放时 reader(with:) 退回这个 reader。
+      // 标准 codec 不认识 proxy 实例类型字节 128，release 里不消费后面的 id，
+      // 外层 decode: 发现 hasMore 就断言 Corrupted standard message
+      //（Crashlytics 5d076739）。把 id 读完并返回 nil，handler 再回 instance-gone。
+      _ = self.readValue()
+      return nil
     case 129:
       let enumResultAsInt: Int? = nilOrValue(self.readValue() as! Int?)
       if let enumResultAsInt = enumResultAsInt {
@@ -1708,7 +1731,9 @@ final class PigeonApiURLRequest: PigeonApiProtocolURLRequest {
     if let api = api {
       getUrlChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLRequestWrapper
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLRequestWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getUrl(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -1726,7 +1751,9 @@ final class PigeonApiURLRequest: PigeonApiProtocolURLRequest {
     if let api = api {
       setHttpMethodChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLRequestWrapper
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLRequestWrapper.self, reply: reply) else {
+          return
+        }
         let methodArg: String? = nilOrValue(args[1])
         do {
           try api.pigeonDelegate.setHttpMethod(
@@ -1745,7 +1772,9 @@ final class PigeonApiURLRequest: PigeonApiProtocolURLRequest {
     if let api = api {
       getHttpMethodChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLRequestWrapper
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLRequestWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getHttpMethod(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -1763,7 +1792,9 @@ final class PigeonApiURLRequest: PigeonApiProtocolURLRequest {
     if let api = api {
       setHttpBodyChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLRequestWrapper
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLRequestWrapper.self, reply: reply) else {
+          return
+        }
         let bodyArg: FlutterStandardTypedData? = nilOrValue(args[1])
         do {
           try api.pigeonDelegate.setHttpBody(
@@ -1782,7 +1813,9 @@ final class PigeonApiURLRequest: PigeonApiProtocolURLRequest {
     if let api = api {
       getHttpBodyChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLRequestWrapper
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLRequestWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getHttpBody(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -1800,7 +1833,9 @@ final class PigeonApiURLRequest: PigeonApiProtocolURLRequest {
     if let api = api {
       setAllHttpHeaderFieldsChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLRequestWrapper
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLRequestWrapper.self, reply: reply) else {
+          return
+        }
         let fieldsArg: [String: String]? = nilOrValue(args[1])
         do {
           try api.pigeonDelegate.setAllHttpHeaderFields(
@@ -1819,7 +1854,9 @@ final class PigeonApiURLRequest: PigeonApiProtocolURLRequest {
     if let api = api {
       getAllHttpHeaderFieldsChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLRequestWrapper
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLRequestWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getAllHttpHeaderFields(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -2588,7 +2625,9 @@ final class PigeonApiHTTPCookie: PigeonApiProtocolHTTPCookie {
     if let api = api {
       getPropertiesChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! HTTPCookie
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: HTTPCookie.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getProperties(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -2852,7 +2891,9 @@ final class PigeonApiWKWebsiteDataStore: PigeonApiProtocolWKWebsiteDataStore {
     if let api = api {
       httpCookieStoreChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebsiteDataStore
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebsiteDataStore.self, reply: reply) else {
+          return
+        }
         let pigeonIdentifierArg = args[1] as! Int64
         do {
           api.pigeonRegistrar.instanceManager.addDartCreatedInstance(
@@ -2873,7 +2914,9 @@ final class PigeonApiWKWebsiteDataStore: PigeonApiProtocolWKWebsiteDataStore {
     if let api = api {
       removeDataOfTypesChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebsiteDataStore
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebsiteDataStore.self, reply: reply) else {
+          return
+        }
         let dataTypesArg = args[1] as! [WebsiteDataType]
         let modificationTimeInSecondsSinceEpochArg = args[2] as! Double
         api.pigeonDelegate.removeDataOfTypes(
@@ -2972,7 +3015,9 @@ final class PigeonApiUIView: PigeonApiProtocolUIView {
       if let api = api {
         setBackgroundColorChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIView.self, reply: reply) else {
+            return
+          }
           let valueArg: UIColor? = nilOrValue(args[1])
           do {
             try api.pigeonDelegate.setBackgroundColor(
@@ -2993,7 +3038,9 @@ final class PigeonApiUIView: PigeonApiProtocolUIView {
       if let api = api {
         setOpaqueChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIView.self, reply: reply) else {
+            return
+          }
           let opaqueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setOpaque(
@@ -3161,7 +3208,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         getContentOffsetChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getContentOffset(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -3181,7 +3230,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         scrollByChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let xArg = args[1] as! Double
           let yArg = args[2] as! Double
           do {
@@ -3203,7 +3254,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setContentOffsetChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let xArg = args[1] as! Double
           let yArg = args[2] as! Double
           do {
@@ -3225,7 +3278,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setDelegateChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let delegateArg: UIScrollViewDelegate? = nilOrValue(args[1])
           do {
             try api.pigeonDelegate.setDelegate(
@@ -3246,7 +3301,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setBouncesChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let valueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setBounces(
@@ -3267,7 +3324,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setBouncesHorizontallyChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let valueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setBouncesHorizontally(
@@ -3288,7 +3347,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setBouncesVerticallyChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let valueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setBouncesVertically(
@@ -3309,7 +3370,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setAlwaysBounceVerticalChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let valueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setAlwaysBounceVertical(
@@ -3330,7 +3393,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setAlwaysBounceHorizontalChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let valueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setAlwaysBounceHorizontal(
@@ -3352,7 +3417,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setShowsVerticalScrollIndicatorChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let valueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setShowsVerticalScrollIndicator(
@@ -3374,7 +3441,9 @@ final class PigeonApiUIScrollView: PigeonApiProtocolUIScrollView {
       if let api = api {
         setShowsHorizontalScrollIndicatorChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! UIScrollView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: UIScrollView.self, reply: reply) else {
+            return
+          }
           let valueArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setShowsHorizontalScrollIndicator(
@@ -3535,8 +3604,12 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       setUserContentControllerChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
-        let controllerArg = args[1] as! WKUserContentController
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
+        guard let controllerArg = instanceOrGone(args[1], as: WKUserContentController.self, reply: reply) else {
+          return
+        }
         do {
           try api.pigeonDelegate.setUserContentController(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg, controller: controllerArg)
@@ -3555,7 +3628,9 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       getUserContentControllerChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getUserContentController(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -3574,8 +3649,12 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       setWebsiteDataStoreChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
-        let dataStoreArg = args[1] as! WKWebsiteDataStore
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
+        guard let dataStoreArg = instanceOrGone(args[1], as: WKWebsiteDataStore.self, reply: reply) else {
+          return
+        }
         do {
           try api.pigeonDelegate.setWebsiteDataStore(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg, dataStore: dataStoreArg)
@@ -3594,7 +3673,9 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       getWebsiteDataStoreChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getWebsiteDataStore(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -3612,8 +3693,12 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       setPreferencesChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
-        let preferencesArg = args[1] as! WKPreferences
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
+        guard let preferencesArg = instanceOrGone(args[1], as: WKPreferences.self, reply: reply) else {
+          return
+        }
         do {
           try api.pigeonDelegate.setPreferences(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg, preferences: preferencesArg)
@@ -3631,7 +3716,9 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       getPreferencesChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getPreferences(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -3650,7 +3737,9 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       setAllowsInlineMediaPlaybackChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
         let allowArg = args[1] as! Bool
         do {
           try api.pigeonDelegate.setAllowsInlineMediaPlayback(
@@ -3670,7 +3759,9 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       setLimitsNavigationsToAppBoundDomainsChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
         let limitArg = args[1] as! Bool
         do {
           try api.pigeonDelegate.setLimitsNavigationsToAppBoundDomains(
@@ -3690,7 +3781,9 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       setMediaTypesRequiringUserActionForPlaybackChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
         let typeArg = args[1] as! AudiovisualMediaType
         do {
           try api.pigeonDelegate.setMediaTypesRequiringUserActionForPlayback(
@@ -3710,7 +3803,9 @@ final class PigeonApiWKWebViewConfiguration: PigeonApiProtocolWKWebViewConfigura
     if let api = api {
       getDefaultWebpagePreferencesChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebViewConfiguration
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebViewConfiguration.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getDefaultWebpagePreferences(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -3820,8 +3915,12 @@ final class PigeonApiWKUserContentController: PigeonApiProtocolWKUserContentCont
     if let api = api {
       addScriptMessageHandlerChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKUserContentController
-        let handlerArg = args[1] as! WKScriptMessageHandler
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKUserContentController.self, reply: reply) else {
+          return
+        }
+        guard let handlerArg = instanceOrGone(args[1], as: WKScriptMessageHandler.self, reply: reply) else {
+          return
+        }
         let nameArg = args[2] as! String
         do {
           try api.pigeonDelegate.addScriptMessageHandler(
@@ -3841,7 +3940,9 @@ final class PigeonApiWKUserContentController: PigeonApiProtocolWKUserContentCont
     if let api = api {
       removeScriptMessageHandlerChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKUserContentController
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKUserContentController.self, reply: reply) else {
+          return
+        }
         let nameArg = args[1] as! String
         do {
           try api.pigeonDelegate.removeScriptMessageHandler(
@@ -3861,7 +3962,9 @@ final class PigeonApiWKUserContentController: PigeonApiProtocolWKUserContentCont
     if let api = api {
       removeAllScriptMessageHandlersChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKUserContentController
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKUserContentController.self, reply: reply) else {
+          return
+        }
         do {
           try api.pigeonDelegate.removeAllScriptMessageHandlers(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -3879,8 +3982,12 @@ final class PigeonApiWKUserContentController: PigeonApiProtocolWKUserContentCont
     if let api = api {
       addUserScriptChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKUserContentController
-        let userScriptArg = args[1] as! WKUserScript
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKUserContentController.self, reply: reply) else {
+          return
+        }
+        guard let userScriptArg = instanceOrGone(args[1], as: WKUserScript.self, reply: reply) else {
+          return
+        }
         do {
           try api.pigeonDelegate.addUserScript(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg, userScript: userScriptArg)
@@ -3899,7 +4006,9 @@ final class PigeonApiWKUserContentController: PigeonApiProtocolWKUserContentCont
     if let api = api {
       removeAllUserScriptsChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKUserContentController
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKUserContentController.self, reply: reply) else {
+          return
+        }
         do {
           try api.pigeonDelegate.removeAllUserScripts(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -3996,7 +4105,9 @@ final class PigeonApiWKPreferences: PigeonApiProtocolWKPreferences {
     if let api = api {
       setJavaScriptEnabledChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKPreferences
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKPreferences.self, reply: reply) else {
+          return
+        }
         let enabledArg = args[1] as! Bool
         do {
           try api.pigeonDelegate.setJavaScriptEnabled(
@@ -4016,7 +4127,9 @@ final class PigeonApiWKPreferences: PigeonApiProtocolWKPreferences {
     if let api = api {
       setJavaScriptCanOpenWindowsAutomaticallyChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKPreferences
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKPreferences.self, reply: reply) else {
+          return
+        }
         let enabledArg = args[1] as! Bool
         do {
           try api.pigeonDelegate.setJavaScriptCanOpenWindowsAutomatically(
@@ -4760,8 +4873,12 @@ final class PigeonApiNSObject: PigeonApiProtocolNSObject {
     if let api = api {
       addObserverChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! NSObject
-        let observerArg = args[1] as! NSObject
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: NSObject.self, reply: reply) else {
+          return
+        }
+        guard let observerArg = instanceOrGone(args[1], as: NSObject.self, reply: reply) else {
+          return
+        }
         let keyPathArg = args[2] as! String
         let optionsArg = args[3] as! [KeyValueObservingOptions]
         do {
@@ -4782,8 +4899,12 @@ final class PigeonApiNSObject: PigeonApiProtocolNSObject {
     if let api = api {
       removeObserverChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! NSObject
-        let observerArg = args[1] as! NSObject
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: NSObject.self, reply: reply) else {
+          return
+        }
+        guard let observerArg = instanceOrGone(args[1], as: NSObject.self, reply: reply) else {
+          return
+        }
         let keyPathArg = args[2] as! String
         do {
           try api.pigeonDelegate.removeObserver(
@@ -5049,7 +5170,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
         pigeonDefaultConstructorChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
           let pigeonIdentifierArg = args[0] as! Int64
-          let initialConfigurationArg = args[1] as! WKWebViewConfiguration
+          guard let initialConfigurationArg = instanceOrGone(args[1], as: WKWebViewConfiguration.self, reply: reply) else {
+            return
+          }
           do {
             api.pigeonRegistrar.instanceManager.addDartCreatedInstance(
               try api.pigeonDelegate.pigeonDefaultConstructor(
@@ -5071,7 +5194,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         configurationChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let pigeonIdentifierArg = args[1] as! Int64
           do {
             api.pigeonRegistrar.instanceManager.addDartCreatedInstance(
@@ -5094,7 +5219,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         scrollViewChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let pigeonIdentifierArg = args[1] as! Int64
           do {
             api.pigeonRegistrar.instanceManager.addDartCreatedInstance(
@@ -5116,8 +5243,12 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         setUIDelegateChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
-          let delegateArg = args[1] as! WKUIDelegate
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
+          guard let delegateArg = instanceOrGone(args[1], as: WKUIDelegate.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.setUIDelegate(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg, delegate: delegateArg)
@@ -5137,8 +5268,12 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         setNavigationDelegateChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
-          let delegateArg = args[1] as! WKNavigationDelegate
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
+          guard let delegateArg = instanceOrGone(args[1], as: WKNavigationDelegate.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.setNavigationDelegate(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg, delegate: delegateArg)
@@ -5158,7 +5293,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         getUrlChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getUrl(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5178,7 +5315,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         getEstimatedProgressChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getEstimatedProgress(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5198,8 +5337,12 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         loadChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
-          let requestArg = args[1] as! URLRequestWrapper
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
+          guard let requestArg = instanceOrGone(args[1], as: URLRequestWrapper.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.load(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg, request: requestArg)
@@ -5219,7 +5362,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         loadHtmlStringChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let stringArg = args[1] as! String
           let baseUrlArg: String? = nilOrValue(args[2])
           do {
@@ -5242,7 +5387,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         loadFileUrlChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let urlArg = args[1] as! String
           let readAccessUrlArg = args[2] as! String
           do {
@@ -5265,7 +5412,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         loadFlutterAssetChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let keyArg = args[1] as! String
           do {
             try api.pigeonDelegate.loadFlutterAsset(
@@ -5286,7 +5435,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         canGoBackChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.canGoBack(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5306,7 +5457,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         canGoForwardChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.canGoForward(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5326,7 +5479,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         goBackChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.goBack(pigeonApi: api, pigeonInstance: pigeonInstanceArg)
             reply(wrapResult(nil))
@@ -5345,7 +5500,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         goForwardChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.goForward(pigeonApi: api, pigeonInstance: pigeonInstanceArg)
             reply(wrapResult(nil))
@@ -5364,7 +5521,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         reloadChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.reload(pigeonApi: api, pigeonInstance: pigeonInstanceArg)
             reply(wrapResult(nil))
@@ -5383,7 +5542,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         getTitleChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getTitle(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5404,7 +5565,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         setAllowsBackForwardNavigationGesturesChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let allowArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setAllowsBackForwardNavigationGestures(
@@ -5425,7 +5588,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         setCustomUserAgentChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let userAgentArg: String? = nilOrValue(args[1])
           do {
             try api.pigeonDelegate.setCustomUserAgent(
@@ -5446,7 +5611,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         evaluateJavaScriptChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let javaScriptStringArg = args[1] as! String
           api.pigeonDelegate.evaluateJavaScript(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg, javaScriptString: javaScriptStringArg
@@ -5470,7 +5637,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         setInspectableChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let inspectableArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setInspectable(
@@ -5491,7 +5660,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         getCustomUserAgentChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getCustomUserAgent(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5511,7 +5682,9 @@ final class PigeonApiUIViewWKWebView: PigeonApiProtocolUIViewWKWebView {
       if let api = api {
         setAllowsLinkPreviewChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let allowArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setAllowsLinkPreview(
@@ -5728,7 +5901,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
         pigeonDefaultConstructorChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
           let pigeonIdentifierArg = args[0] as! Int64
-          let initialConfigurationArg = args[1] as! WKWebViewConfiguration
+          guard let initialConfigurationArg = instanceOrGone(args[1], as: WKWebViewConfiguration.self, reply: reply) else {
+            return
+          }
           do {
             api.pigeonRegistrar.instanceManager.addDartCreatedInstance(
               try api.pigeonDelegate.pigeonDefaultConstructor(
@@ -5750,7 +5925,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         configurationChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let pigeonIdentifierArg = args[1] as! Int64
           do {
             api.pigeonRegistrar.instanceManager.addDartCreatedInstance(
@@ -5773,8 +5950,12 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         setUIDelegateChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
-          let delegateArg = args[1] as! WKUIDelegate
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
+          guard let delegateArg = instanceOrGone(args[1], as: WKUIDelegate.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.setUIDelegate(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg, delegate: delegateArg)
@@ -5794,8 +5975,12 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         setNavigationDelegateChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
-          let delegateArg = args[1] as! WKNavigationDelegate
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
+          guard let delegateArg = instanceOrGone(args[1], as: WKNavigationDelegate.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.setNavigationDelegate(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg, delegate: delegateArg)
@@ -5815,7 +6000,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         getUrlChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getUrl(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5835,7 +6022,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         getEstimatedProgressChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getEstimatedProgress(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5855,8 +6044,12 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         loadChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
-          let requestArg = args[1] as! URLRequestWrapper
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
+          guard let requestArg = instanceOrGone(args[1], as: URLRequestWrapper.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.load(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg, request: requestArg)
@@ -5876,7 +6069,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         loadHtmlStringChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let stringArg = args[1] as! String
           let baseUrlArg: String? = nilOrValue(args[2])
           do {
@@ -5899,7 +6094,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         loadFileUrlChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let urlArg = args[1] as! String
           let readAccessUrlArg = args[2] as! String
           do {
@@ -5922,7 +6119,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         loadFlutterAssetChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let keyArg = args[1] as! String
           do {
             try api.pigeonDelegate.loadFlutterAsset(
@@ -5943,7 +6142,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         canGoBackChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.canGoBack(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5963,7 +6164,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         canGoForwardChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.canGoForward(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -5983,7 +6186,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         goBackChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.goBack(pigeonApi: api, pigeonInstance: pigeonInstanceArg)
             reply(wrapResult(nil))
@@ -6002,7 +6207,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         goForwardChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.goForward(pigeonApi: api, pigeonInstance: pigeonInstanceArg)
             reply(wrapResult(nil))
@@ -6021,7 +6228,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         reloadChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             try api.pigeonDelegate.reload(pigeonApi: api, pigeonInstance: pigeonInstanceArg)
             reply(wrapResult(nil))
@@ -6040,7 +6249,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         getTitleChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getTitle(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -6061,7 +6272,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         setAllowsBackForwardNavigationGesturesChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let allowArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setAllowsBackForwardNavigationGestures(
@@ -6082,7 +6295,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         setCustomUserAgentChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let userAgentArg: String? = nilOrValue(args[1])
           do {
             try api.pigeonDelegate.setCustomUserAgent(
@@ -6103,7 +6318,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         evaluateJavaScriptChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let javaScriptStringArg = args[1] as! String
           api.pigeonDelegate.evaluateJavaScript(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg, javaScriptString: javaScriptStringArg
@@ -6127,7 +6344,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         setInspectableChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let inspectableArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setInspectable(
@@ -6148,7 +6367,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         getCustomUserAgentChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           do {
             let result = try api.pigeonDelegate.getCustomUserAgent(
               pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -6168,7 +6389,9 @@ final class PigeonApiNSViewWKWebView: PigeonApiProtocolNSViewWKWebView {
       if let api = api {
         setAllowsLinkPreviewChannel.setMessageHandler { message, reply in
           let args = message as! [Any?]
-          let pigeonInstanceArg = args[0] as! WKWebView
+          guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebView.self, reply: reply) else {
+            return
+          }
           let allowArg = args[1] as! Bool
           do {
             try api.pigeonDelegate.setAllowsLinkPreview(
@@ -6678,8 +6901,12 @@ final class PigeonApiWKHTTPCookieStore: PigeonApiProtocolWKHTTPCookieStore {
     if let api = api {
       setCookieChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKHTTPCookieStore
-        let cookieArg = args[1] as! HTTPCookie
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKHTTPCookieStore.self, reply: reply) else {
+          return
+        }
+        guard let cookieArg = instanceOrGone(args[1], as: HTTPCookie.self, reply: reply) else {
+          return
+        }
         api.pigeonDelegate.setCookie(
           pigeonApi: api, pigeonInstance: pigeonInstanceArg, cookie: cookieArg
         ) { result in
@@ -6700,7 +6927,9 @@ final class PigeonApiWKHTTPCookieStore: PigeonApiProtocolWKHTTPCookieStore {
     if let api = api {
       getAllCookiesChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKHTTPCookieStore
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKHTTPCookieStore.self, reply: reply) else {
+          return
+        }
         api.pigeonDelegate.getAllCookies(pigeonApi: api, pigeonInstance: pigeonInstanceArg) {
           result in
           switch result {
@@ -7022,7 +7251,9 @@ final class PigeonApiURLCredential: PigeonApiProtocolURLCredential {
     if let api = api {
       serverTrustAsyncChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let trustArg = args[0] as! SecTrustWrapper
+        guard let trustArg = instanceOrGone(args[0], as: SecTrustWrapper.self, reply: reply) else {
+          return
+        }
         api.pigeonDelegate.serverTrustAsync(pigeonApi: api, trust: trustArg) { result in
           switch result {
           case .success(let res):
@@ -7127,7 +7358,9 @@ final class PigeonApiURLProtectionSpace: PigeonApiProtocolURLProtectionSpace {
     if let api = api {
       getServerTrustChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLProtectionSpace
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLProtectionSpace.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getServerTrust(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -7227,7 +7460,9 @@ final class PigeonApiURLAuthenticationChallenge: PigeonApiProtocolURLAuthenticat
     if let api = api {
       getProtectionSpaceChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URLAuthenticationChallenge
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URLAuthenticationChallenge.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getProtectionSpace(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -7313,7 +7548,9 @@ final class PigeonApiURL: PigeonApiProtocolURL {
     if let api = api {
       getAbsoluteStringChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! URL
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: URL.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getAbsoluteString(
             pigeonApi: api, pigeonInstance: pigeonInstanceArg)
@@ -7407,7 +7644,9 @@ final class PigeonApiWKWebpagePreferences: PigeonApiProtocolWKWebpagePreferences
     if let api = api {
       setAllowsContentJavaScriptChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let pigeonInstanceArg = args[0] as! WKWebpagePreferences
+        guard let pigeonInstanceArg = instanceOrGone(args[0], as: WKWebpagePreferences.self, reply: reply) else {
+          return
+        }
         let allowArg = args[1] as! Bool
         do {
           try api.pigeonDelegate.setAllowsContentJavaScript(
@@ -7583,7 +7822,9 @@ final class PigeonApiSecTrust: PigeonApiProtocolSecTrust {
     if let api = api {
       evaluateWithErrorChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let trustArg = args[0] as! SecTrustWrapper
+        guard let trustArg = instanceOrGone(args[0], as: SecTrustWrapper.self, reply: reply) else {
+          return
+        }
         api.pigeonDelegate.evaluateWithError(pigeonApi: api, trust: trustArg) { result in
           switch result {
           case .success(let res):
@@ -7602,7 +7843,9 @@ final class PigeonApiSecTrust: PigeonApiProtocolSecTrust {
     if let api = api {
       copyExceptionsChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let trustArg = args[0] as! SecTrustWrapper
+        guard let trustArg = instanceOrGone(args[0], as: SecTrustWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.copyExceptions(pigeonApi: api, trust: trustArg)
           reply(wrapResult(result))
@@ -7619,7 +7862,9 @@ final class PigeonApiSecTrust: PigeonApiProtocolSecTrust {
     if let api = api {
       setExceptionsChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let trustArg = args[0] as! SecTrustWrapper
+        guard let trustArg = instanceOrGone(args[0], as: SecTrustWrapper.self, reply: reply) else {
+          return
+        }
         let exceptionsArg: FlutterStandardTypedData? = nilOrValue(args[1])
         do {
           let result = try api.pigeonDelegate.setExceptions(
@@ -7638,7 +7883,9 @@ final class PigeonApiSecTrust: PigeonApiProtocolSecTrust {
     if let api = api {
       getTrustResultChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let trustArg = args[0] as! SecTrustWrapper
+        guard let trustArg = instanceOrGone(args[0], as: SecTrustWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.getTrustResult(pigeonApi: api, trust: trustArg)
           reply(wrapResult(result))
@@ -7655,7 +7902,9 @@ final class PigeonApiSecTrust: PigeonApiProtocolSecTrust {
     if let api = api {
       copyCertificateChainChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let trustArg = args[0] as! SecTrustWrapper
+        guard let trustArg = instanceOrGone(args[0], as: SecTrustWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.copyCertificateChain(pigeonApi: api, trust: trustArg)
           reply(wrapResult(result))
@@ -7744,7 +7993,9 @@ final class PigeonApiSecCertificate: PigeonApiProtocolSecCertificate {
     if let api = api {
       copyDataChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let certificateArg = args[0] as! SecCertificateWrapper
+        guard let certificateArg = instanceOrGone(args[0], as: SecCertificateWrapper.self, reply: reply) else {
+          return
+        }
         do {
           let result = try api.pigeonDelegate.copyData(pigeonApi: api, certificate: certificateArg)
           reply(wrapResult(result))

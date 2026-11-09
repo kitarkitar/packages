@@ -1,5 +1,14 @@
 ## 3.25.3
 
+* Defers `ProxyAPIRegistrar` instance-table teardown until after BasicMessageChannel
+  blocks already queued on the main queue. `HandlePlatformMessage` copies the
+  handler and then `dispatch_async`s the decode, so clearing the handler map does
+  not cancel that block. Releasing the registrar in the same turn makes the
+  fallback reader skip type byte 128 and hit `Corrupted standard message`
+  (Crashlytics 5d076739).
+* Reads proxy instance type byte 128 in the fallback codec reader and returns nil
+  when the registrar is already gone, so a late decode consumes the instance id.
+  Host handlers reply `instance-gone` instead of force-casting that nil.
 * Keeps `ProxyAPIRegistrar` alive across `sceneDidDisconnect` when
   `WebViewFlutterPlugin.retainRegistrarOnSceneDisconnect` is true (the default).
   UIKit can disconnect a scene while the process is still backgrounded and

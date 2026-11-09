@@ -67,10 +67,21 @@ public class WebViewFlutterPlugin: NSObject, FlutterPlugin {
   private func tearDownProxyAPIRegistrar() {
     // Fix(kitar): 先标记引擎即将不可用，再拆 registrar；拆掉后迟到的 finalizer 消息也会被跳过。
     WebViewFlutterPlugin.isEngineTeardownImminent = true
-    proxyApiRegistrar?.ignoreCallsToDart = true
-    proxyApiRegistrar?.tearDown()
-    try? proxyApiRegistrar?.instanceManager.removeAllObjects()
+    // Fix(kitar): HandlePlatformMessage 先把 channel handler 拷走，再 dispatch_async 到主队列。
+    // tearDown 只能清掉 map，清不掉已经入队的 block。这里如果同步清空实例表并释放
+    // registrar，那些 block 解码类型字节 128 时会断言 Corrupted standard message
+    //（Crashlytics 5d076739）。handler 摘掉后把 registrar 留到下一次主队列，
+    // 让已经入队的 block 先跑完再 removeAllObjects。拷贝和 dispatch 之间的窗口
+    // 仍可能晚于这次清理，由 codec 的 128 兜底和 instance-gone 接住。
+    guard let registrar = proxyApiRegistrar else {
+      return
+    }
+    registrar.ignoreCallsToDart = true
+    registrar.tearDown()
     proxyApiRegistrar = nil
+    DispatchQueue.main.async {
+      try? registrar.instanceManager.removeAllObjects()
+    }
   }
 }
 
