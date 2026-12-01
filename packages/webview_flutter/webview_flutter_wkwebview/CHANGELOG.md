@@ -1,5 +1,13 @@
 ## 3.25.3
 
+* Does not put the raw `NSError` on the `evaluateJavaScript` failure reply.
+  `pigeonNewInstance` encodes `userInfo` with the standard codec. When the web
+  process is shut down (`WebPageProxy.close` / `cancelReply`), that dictionary
+  contains `NSURL`, nested `NSError`, or objects that do not bridge, and
+  `WriteValueOfType` asserts `Unsupported value for standard codec`
+  (Crashlytics 86c3d7a47e0ebe6501ccefa512ba179e). The reply is still
+  `FWFEvaluateJavaScriptError`, with `domain code: localizedDescription` as
+  details.
 * Defers `ProxyAPIRegistrar` instance-table teardown until after BasicMessageChannel
   blocks already queued on the main queue. `HandlePlatformMessage` copies the
   handler and then `dispatch_async`s the decode, so clearing the handler map does

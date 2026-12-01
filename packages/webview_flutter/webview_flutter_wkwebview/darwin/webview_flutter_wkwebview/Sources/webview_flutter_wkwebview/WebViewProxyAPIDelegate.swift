@@ -325,10 +325,19 @@ class WebViewProxyAPIDelegate: PigeonApiDelegateWKWebView, PigeonApiDelegateUIVi
           }
         }
       } else {
-        let error = PigeonError(
+        // Fix: 失败回包不能携带 NSError。pigeonNewInstance 会同步把 userInfo 编进
+        // 标准 codec。WebContent 进程关闭时（WebPageProxy.close / cancelReply），
+        // WKError.userInfo 含 NSURL、嵌套 NSError 或无法桥接的对象，
+        // WriteValueOfType 在 Unknown 分支 NSCAssert
+        //（Crashlytics 86c3d7a47e0ebe6501ccefa512ba179e）。
+        // Dart 仍收到 FWFEvaluateJavaScriptError，Future 失败，不把回包写成 null。
+        let nsError = error! as NSError
+        let details =
+          "\(nsError.domain) \(nsError.code): \(nsError.localizedDescription)"
+        let pigeonError = PigeonError(
           code: "FWFEvaluateJavaScriptError", message: "Failed evaluating JavaScript.",
-          details: error! as NSError)
-        completion(.failure(error))
+          details: details)
+        completion(.failure(pigeonError))
       }
     }
   }
